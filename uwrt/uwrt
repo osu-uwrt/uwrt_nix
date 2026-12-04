@@ -3,7 +3,7 @@
 # settings: ~/.uwrt/env (KEY=value), or the same names in the environment:
 #   UWRT_NIX (~/osu-uwrt/uwrt_nix), UWRT_DEV_WS (~/osu-uwrt/development/software),
 #   UWRT_RELEASE_WS (~/osu-uwrt/release), UWRT_FW_DIR (~/osu-uwrt/development/titan_firmware),
-#   UWRT_RMW (see uwrt-env)
+#   UWRT_RMW (see uwrt-env), UWRT_FW_DEPLOY_HOST (orin2), UWRT_FW_DEPLOY_USER (ros)
 set -euo pipefail
 
 version=@version@
@@ -27,6 +27,14 @@ setting() {
   echo "${v/#\~/$HOME}"
 }
 
+# save one setting in ~/.uwrt/env, keeping the other lines
+set_setting() {  # set_setting <name> <value>
+  mkdir -p "$cfg_dir"
+  touch "$cfg"
+  local rest; rest=$(grep -vE "^[[:space:]]*(export[[:space:]]+)?$1=" "$cfg" || true)
+  printf '%s\n' ${rest:+"$rest"} "$1=$2" > "$cfg.tmp" && mv "$cfg.tmp" "$cfg"
+}
+
 nix_dir() { setting UWRT_NIX "$HOME/osu-uwrt/uwrt_nix"; }
 
 ws_of() {
@@ -48,6 +56,9 @@ uwrt $version
 
   uwrt dev|release [cmd...]   run cmd (default: \$SHELL in the workspace) in that workspace's env
   uwrt fw [cmd...]            same for titan_firmware, in the firmware shell
+  uwrt fw deploy <image> [host] [--username U] [-- upload_tool args]
+                              copy a uf2 to host:~/firmware_deploy and flash it with its bin/upload_tool
+                              (uwrt fw deploy -h for more)
   uwrt build [colcon args]    colcon build from the workspace root, then merge compile_commands.json
   uwrt rmw [zenoh|fastdds-local|show]
                               pick the rmw (saved in ~/.uwrt/env; direnv picks it up on the next prompt)
@@ -221,15 +232,115 @@ rmw() {
         "FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE:-} ZENOH_SESSION_CONFIG_URI=${ZENOH_SESSION_CONFIG_URI:-}"
       ;;
     zenoh|fastdds-local)
-      mkdir -p "$cfg_dir"
-      touch "$cfg"
-      local rest; rest=$(grep -vE '^[[:space:]]*(export[[:space:]]+)?UWRT_RMW=' "$cfg" || true)
-      printf '%s\n' ${rest:+"$rest"} "UWRT_RMW=$want" > "$cfg.tmp" && mv "$cfg.tmp" "$cfg"
+      set_setting UWRT_RMW "$want"
       echo "uwrt: rmw is $want (in $cfg)"
       echo "direnv reloads on the next prompt. in a shell without direnv: eval \"\$(uwrt-env)\""
       ;;
     *) die "rmw: zenoh, fastdds-local or show" ;;
   esac
+}
+
+# ---- fw deploy
+
+deploy_usage() {
+  cat <<EOF2
+uwrt fw deploy <image> [host] [--username U] [-- upload_tool args...]
+uwrt fw deploy --set-default-hostname <host> | --set-default-username <user>
+
+copies <image> (a path from here) to <user>@<host>:~/firmware_deploy/, overwriting a file of the same
+name, checks its sha256 there, then runs ~/firmware_deploy/bin/upload_tool <image> [args] on the host.
+args after -- go to upload_tool as is, e.g. -- -w (wait for boot), -- -f (full image) or a device name.
+
+  host          default $(setting UWRT_FW_DEPLOY_HOST orin2), user@host works too
+  --username U  default $(setting UWRT_FW_DEPLOY_USER ros)
+defaults are saved in $cfg (UWRT_FW_DEPLOY_HOST, UWRT_FW_DEPLOY_USER)
+EOF2
+}
+
+fw_deploy() {
+  local image= host= user= up_args=() pos=0 saved=
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --) shift; up_args=("$@"); break ;;
+      -h|--help) deploy_usage; return 0 ;;
+      --username) [ $# -gt 1 ] || die "deploy: --username needs a value"; user=$2; shift ;;
+      --username=*) user=${1#*=} ;;
+      --set-default-hostname|--set-default-username)
+        [ $# -gt 1 ] && [ -n "$2" ] || die "deploy: $1 needs a value"
+        [[ $2 =~ ^[A-Za-z0-9._@:-]+$ ]] || die "deploy: '$2' isn't a host or user name"
+        if [ "$1" = --set-default-hostname ]; then set_setting UWRT_FW_DEPLOY_HOST "$2"; echo "uwrt: default deploy host is $2 (in $cfg)"
+        else set_setting UWRT_FW_DEPLOY_USER "$2"; echo "uwrt: default deploy user is $2 (in $cfg)"; fi
+        saved=1; shift ;;
+      -*) deploy_usage >&2; die "deploy: unknown option $1" ;;
+      *)
+        case $pos in
+          0) image=$1 ;;
+          1) host=$1 ;;
+          *) deploy_usage >&2; die "deploy: unexpected argument $1" ;;
+        esac
+        pos=$((pos + 1)) ;;
+    esac
+    shift
+  done
+  if [ -z "$image" ]; then
+    [ -n "$saved" ] && return 0
+    deploy_usage >&2; exit 1
+  fi
+
+  [ -e "$image" ] || die "deploy: no file $image (from $PWD)"
+  [ -f "$image" ] && [ -r "$image" ] || die "deploy: $image isn't a readable file"
+  [[ $image == *.uf2 ]] || echo "uwrt: warning: $image doesn't end in .uf2, upload_tool may refuse it" >&2
+  local name; name=$(basename "$image")
+  host=${host:-$(setting UWRT_FW_DEPLOY_HOST orin2)}
+  # user@host beats --username, like ssh
+  if [[ $host == *@* ]]; then user=${host%@*}; host=${host##*@}; fi
+  user=${user:-$(setting UWRT_FW_DEPLOY_USER ros)}
+  local target=$user@$host
+
+  # one connection for every step: one password prompt at most
+  local cm; cm=$(mktemp -d /tmp/uwrt-deploy.XXXXXX)
+  local ssh_o=(-o ControlMaster=auto -o "ControlPath=$cm/cm" -o ControlPersist=60)
+  trap "ssh -o 'ControlPath=$cm/cm' -O exit $(printf %q "$target") >/dev/null 2>&1 || true; rm -rf $(printf %q "$cm")" EXIT
+
+  echo "uwrt: checking $target:~/firmware_deploy"
+  local rc=0
+  ssh "${ssh_o[@]}" "$target" 'test -d ~/firmware_deploy || exit 10; test -x ~/firmware_deploy/bin/upload_tool || exit 11' || rc=$?
+  case $rc in
+    0) ;;
+    10) die "deploy: no ~/firmware_deploy folder on $target" ;;
+    11) die "deploy: no executable ~/firmware_deploy/bin/upload_tool on $target" ;;
+    255) die "deploy: couldn't connect to $target" ;;
+    *) die "deploy: checking $target failed ($rc)" ;;
+  esac
+
+  local sum
+  if command -v sha256sum >/dev/null; then sum=$(sha256sum < "$image"); else sum=$(shasum -a 256 < "$image"); fi
+  sum=${sum%% *}
+  local f; f=firmware_deploy/$(printf %q "$name")
+  echo "uwrt: copying $image ($(wc -c < "$image" | tr -d ' ') bytes, sha256 $sum) to $target:~/$f"
+  # through a temp name, so a dropped connection doesn't leave half an image under the real one
+  local rsum
+  rsum=$(ssh "${ssh_o[@]}" "$target" "cat > $f.uwrt-tmp && mv -f $f.uwrt-tmp $f && sha256sum $f" < "$image") \
+    || die "deploy: copying to $target failed"
+  rsum=${rsum%% *}
+  [ "$rsum" = "$sum" ] || die "deploy: sha256 on $target is $rsum, not $sum. not flashing"
+  echo "uwrt: sha256 matches on $target"
+
+  local cmd="cd ~/firmware_deploy && ./bin/upload_tool $(printf %q "$name")"
+  [ ${#up_args[@]} -gt 0 ] && cmd+=" $(printf '%q ' "${up_args[@]}")"
+  local tty=(); [ -t 0 ] && tty=(-t)
+  echo "uwrt: running on $target: ${cmd% }"
+  echo "----------------------------------------------------------------"
+  rc=0
+  ssh "${tty[@]}" "${ssh_o[@]}" "$target" "$cmd" || rc=$?
+  echo "----------------------------------------------------------------"
+  if [ $rc -eq 0 ]; then
+    echo "uwrt: upload_tool exited with 0, $name flashed from $target"
+    return 0
+  fi
+  echo "uwrt: upload_tool exited with $rc$([ $rc -eq 255 ] && echo ' (or the ssh connection dropped)'): flashing failed" >&2
+  echo "uwrt: the image is still at $target:~/$f. retry with: ssh -t $target '${cmd% }'" >&2
+  exit $rc
 }
 
 # ---- setup
@@ -440,7 +551,10 @@ direnv_nix_version() {
 cmd=${1:-help}
 [ $# -gt 0 ] && shift
 case $cmd in
-  dev|release|fw) enter "$cmd" "$@" ;;
+  fw)
+    # deploy only needs ssh, not the firmware shell
+    if [ "${1:-}" = deploy ]; then shift; fw_deploy "$@"; else enter fw "$@"; fi ;;
+  dev|release) enter "$cmd" "$@" ;;
   build) build "$@" ;;
   rmw) rmw "$@" ;;
   deps)

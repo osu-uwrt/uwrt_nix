@@ -40,6 +40,24 @@ make upload                                # UWRT_UPLOAD_TOOL: the shell's uploa
 - **Compiler:** GCC 13. GCC 14 and 15 fail to link titan_bootloader (`boot_app.c:44`, a Thumb call to the
   linker-script symbol `__boot_trampoline_entry__`). App code is 2–5% smaller than with jammy's GCC 10.
 
+## Deploying to the robot
+
+`uwrt fw deploy` flashes a board through the robot's CAN bus: it copies a uf2 into `~/firmware_deploy` on the
+Orin and runs the `~/firmware_deploy/bin/upload_tool` there, like doing it by hand over ssh. It doesn't load the
+firmware shell, so it works from any directory:
+
+```sh
+uwrt fw deploy build/poac_board_ota.uf2              # to ros@orin2
+uwrt fw deploy poac_board_ota.uf2 orin1 --username me
+uwrt fw deploy poac_board_ota.uf2 -- -w              # args after -- go to upload_tool (-w, -f, a device name)
+uwrt fw deploy --set-default-hostname orin1          # saved in ~/.uwrt/env, as is --set-default-username
+```
+
+The image is a path from the current directory, and a file with the same name in `~/firmware_deploy` gets
+overwritten. It stops before copying if the host has no `~/firmware_deploy` or `bin/upload_tool`, and checks the
+copy's sha256 before flashing. upload_tool runs on a terminal (`ssh -t`), so its output shows unfiltered and its
+prompts can be answered. Then deploy prints its exit code, and on a failure the command to retry by hand.
+
 ## The micro-ROS agent
 
 The shell has no `ros2`, so the agent is a plain command on PATH instead of `ros2 run micro_ros_agent

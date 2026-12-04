@@ -31,6 +31,7 @@ workspace's package.xml files).
 | Command | |
 |---|---|
 | `uwrt dev` / `release` / `fw [cmd…]` | a shell (or one command) in that workspace's env, from anywhere |
+| `uwrt fw deploy <image> [host]` | copy a uf2 to `~/firmware_deploy` on the robot (default `ros@orin2`) and flash it with its `upload_tool` ([docs/firmware.md](docs/firmware.md#deploying-to-the-robot)) |
 | `uwrt build [colcon args]` | colcon build from the workspace root, then a merged `build/compile_commands.json` |
 | `uwrt rmw zenoh\|fastdds-local\|show` | pick the RMW (`fastdds-local` for local work, `zenoh` for the robot) |
 | `uwrt setup` | write the `.envrc` files |
