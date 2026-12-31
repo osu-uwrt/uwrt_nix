@@ -1,0 +1,30 @@
+name: Build and cache
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+        with:
+          extra_nix_config: |
+            extra-substituters = https://ros.cachix.org https://ros-darwin.cachix.org
+            extra-trusted-public-keys = ros.cachix.org-1:dSyZxI8geDCJrwgvCOHDoAfOm5sV1wCPjBkKL+38Rvo= ros-darwin.cachix.org-1:2czU3rRAUlPoUSW6Gaj+oBLj5wGAi9lWrNldgoQF/PM=
+      - uses: cachix/cachix-action@v18
+        with:
+          name: uwrt
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      # they include nereus, notgroot, titan's host tools, libmicroros and the micro-ros agent
+      - name: Build the dev shells
+        run: |
+          nix develop .#firmware --command true
+          nix develop .#riptide-dev --command true
+          nix develop .#riptide-release --command true

@@ -70,4 +70,4 @@ It reads the driver version from `/proc/driver/nvidia/version` at eval time, and
 
 ## Sources
 
-The flake inputs `nereus` and `notgroot` fetch the repos' `nix-macos` branches from GitHub (notgroot is private, so over ssh). `nix flake update nereus notgroot` moves them to the branches' current commits. Uncommitted edits: `--override-input notgroot git+file://$HOME/osu-uwrt/notgroot`.
+The flake inputs `nereus` and `notgroot` fetch nereus' `main` and notgroot's `run-replay` branches from GitHub. `nix flake update nereus notgroot` moves them to the branches' current commits. Uncommitted edits: `--override-input notgroot git+file://$HOME/osu-uwrt/notgroot`.

@@ -1,5 +1,4 @@
-# the team's micro-ros agent (osu-uwrt/micro-ROS-agent-impl on Micro-XRCE-DDS-Agent's Happyxrce branch, plus the
-# local nix-macos fmt fix), on the
+# the team's micro-ros agent (osu-uwrt/micro-ROS-agent-impl on Micro-XRCE-DDS-Agent's Happyxrce branch), on the
 # dev pin's ros with its system fastdds, like build_agent.bash + meta.meta build it on the robot.
 # riptide_msgs2 comes from upstream uwrt_nix's riptide-core input, the same revision its libmicroros uses, so the
 # boards and the agent agree on the messages. its can transport goes through titan_canmore's CANTransport, so

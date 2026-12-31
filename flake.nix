@@ -8,10 +8,10 @@
 
     riptide_setup = { url = "github:osu-uwrt/riptide_setup/matlab-install"; flake = false; };
 
-    # riptide-tools sources. notgroot is private, so ssh
+    # riptide-tools sources
     # test uncommitted edits with --override-input notgroot git+file://$HOME/osu-uwrt/notgroot
-    nereus = { url = "git+https://github.com/osu-uwrt/nereus?ref=nix-macos"; flake = false; };
-    notgroot = { url = "git+ssh://git@github.com/osu-uwrt/notgroot?ref=nix-macos"; flake = false; };
+    nereus = { url = "git+https://github.com/osu-uwrt/nereus?ref=main"; flake = false; };
+    notgroot = { url = "git+https://github.com/osu-uwrt/notgroot?ref=run-replay"; flake = false; };
 
     # gl for nix programs on non-nixos linux
     nixgl = { url = "github:nix-community/nixGL"; inputs.nixpkgs.follows = "nixpkgs"; inputs.flake-utils.follows = "nix-ros-overlay/flake-utils"; };
@@ -22,14 +22,15 @@
     zed_interfaces = { url = "github:stereolabs/zed-ros2-interfaces/f7f90f11f818c3dda23219cd05d8c854a569fc85"; flake = false; };
 
     # upstream uwrt_nix (ATK422): its firmware shell, pico-sdk and libmicroros (cached on uwrt.cachix.org).
+    # this repo's last commit before nix-macos merged, which dropped those files. pinned, or it would follow itself.
     # no follows, so those keep their cache hits
-    uwrt-upstream.url = "github:osu-uwrt/uwrt_nix";
+    uwrt-upstream.url = "github:osu-uwrt/uwrt_nix/124b1ba1adf3e1f44055a928784d39345c8faad5";
 
     # titan's host tools
-    titan_firmware = { url = "git+https://github.com/osu-uwrt/titan_firmware?ref=nix-macos"; flake = false; };
-    titan_canmore = { url = "git+https://github.com/osu-uwrt/titan_canmore?ref=nix-macos"; flake = false; };
-    # the micro-ros agent's xrce half: osu-uwrt's Happyxrce + a fmt 10 fix (nix-macos)
-    microxrcedds_agent = { url = "git+https://github.com/osu-uwrt/Micro-XRCE-DDS-Agent?ref=nix-macos"; flake = false; };
+    titan_firmware = { url = "git+https://github.com/osu-uwrt/titan_firmware?ref=master"; flake = false; };
+    titan_canmore = { url = "git+https://github.com/osu-uwrt/titan_canmore?ref=master"; flake = false; };
+    # the micro-ros agent's xrce half: osu-uwrt's Happyxrce
+    microxrcedds_agent = { url = "git+https://github.com/osu-uwrt/Micro-XRCE-DDS-Agent?ref=Happyxrce"; flake = false; };
   };
 
   outputs = { self, nix-ros-overlay, nix-ros-overlay-release, nixpkgs, ... }@inputs:

@@ -1,8 +1,8 @@
 # The firmware shell
 
 `devShells.firmware` is for titan_firmware: the Arm toolchain, the micro-ROS library, titan's host tools and the
-micro-ROS agent. It is upstream [osu-uwrt/uwrt_nix](https://github.com/osu-uwrt/uwrt_nix)'s `firmware` shell
-plus what that one doesn't have yet:
+micro-ROS agent. It is upstream uwrt_nix's `firmware` shell plus what that one doesn't have. Upstream here means
+this repository before the riptide shells merged, which the `uwrt-upstream` input pins at `124b1ba`:
 
 | From upstream uwrt_nix | Added here |
 |---|---|
@@ -34,9 +34,8 @@ make upload                                # UWRT_UPLOAD_TOOL: the shell's uploa
   it). The shell's `PICO_SDK_PATH` is the same 1.5.1 tag, for other repositories.
 - **micro-ROS library:** `MICRO_ROS_LIB_DIR` points at upstream's libmicroros recipe built with titan_firmware's
   own `colcon.meta` (`nix/libmicroros.nix`), so the entity limits follow titan: 25 publishers and 25
-  subscriptions, like the Docker-built library on the robot (some boards fault with master's 15). It isn't on
-  uwrt.cachix.org, so the first load builds it (about a minute). To use a local library, `unset
-  MICRO_ROS_LIB_DIR` or pass `-DMICRO_ROS_LIB_DIR=<dir>` to cmake.
+  subscriptions, like the Docker-built library on the robot (some boards fault with 15). To use a
+  local library, `unset MICRO_ROS_LIB_DIR` or pass `-DMICRO_ROS_LIB_DIR=<dir>` to cmake.
 - **Compiler:** GCC 13. GCC 14 and 15 fail to link titan_bootloader (`boot_app.c:44`, a Thumb call to the
   linker-script symbol `__boot_trampoline_entry__`). App code is 2–5% smaller than with jammy's GCC 10.
 

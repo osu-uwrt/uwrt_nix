@@ -74,4 +74,6 @@ The flake only sees files git tracks: `git add` a new file before it counts.
   caches over time, and `uwrt doctor` warns after 90 days.
 - **Bump a team repo:** `nix flake update <input>` (`nereus`, `notgroot`, `titan_firmware`, …).
 - **Test an uncommitted checkout:** `--override-input notgroot git+file://$HOME/osu-uwrt/notgroot`.
+- **Caching:** `.github/workflows/cache.yml` builds the three shells for Linux (x86_64, aarch64) and macOS on every
+  push to `master` and puts what it built on uwrt.cachix.org. Until it finishes, new versions build locally.
 - **After a commit here:** `nix profile upgrade uwrt`, so the `uwrt` on PATH matches.
