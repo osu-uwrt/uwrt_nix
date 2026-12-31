@@ -11,7 +11,7 @@ The model links handwritten C through its configuration: `CustomSource` / `SimUs
 `riptide_simulink/matlab/riptide_generate.m`). That file talks SocketCAN (`linux/can.h`, `PF_CAN`), which macOS
 doesn't have.
 
-On riptide_control's `nix-macos` branch the SocketCAN code sits under `#ifdef __linux__`. Elsewhere
+In riptide_control the SocketCAN code sits under `#ifdef __linux__`. Elsewhere
 `send_thruster_cmd_canbus()` reports once and returns `ENOTSUP`, then returns 0, the same as a failed CAN init on
 Linux. Linux behavior is unchanged. The guard matters beyond complete_controller: riptide_mpc builds the same file
 into `thruster_can` and calls it.

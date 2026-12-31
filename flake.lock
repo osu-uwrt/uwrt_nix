@@ -93,14 +93,14 @@
       "locked": {
         "lastModified": 1794871150,
         "narHash": "sha256-Kg+lSuum1n+n7qI69IwlumS4IiSV6HP+/UfRBsUo+oE=",
-        "ref": "nix-macos",
+        "ref": "Happyxrce",
         "rev": "cc92eb324b228988bd3eaf7aa017e1d1d481f542",
         "revCount": 717,
         "type": "git",
         "url": "https://github.com/osu-uwrt/Micro-XRCE-DDS-Agent"
       },
       "original": {
-        "ref": "nix-macos",
+        "ref": "Happyxrce",
         "type": "git",
         "url": "https://github.com/osu-uwrt/Micro-XRCE-DDS-Agent"
       }
@@ -110,14 +110,14 @@
       "locked": {
         "lastModified": 1794775038,
         "narHash": "sha256-fcwhWMu5KmemlQnC2oUKt+yAtdYo/qmNTr6cQAZ/jUI=",
-        "ref": "nix-macos",
+        "ref": "main",
         "rev": "977670b638b5952a86f8e8f34c37def7ef64aa87",
         "revCount": 296,
         "type": "git",
         "url": "https://github.com/osu-uwrt/nereus"
       },
       "original": {
-        "ref": "nix-macos",
+        "ref": "main",
         "type": "git",
         "url": "https://github.com/osu-uwrt/nereus"
       }
@@ -296,14 +296,14 @@
       "locked": {
         "lastModified": 1794775247,
         "narHash": "sha256-IZsP5kxXE7OWUoMimpfgswpLKAMOBzD8woj2ylbIjxc=",
-        "ref": "nix-macos",
+        "ref": "run-replay",
         "rev": "7d3a58598d8c3c311fe99557dbb02b0bed170e94",
         "revCount": 68,
         "type": "git",
         "url": "ssh://git@github.com/osu-uwrt/notgroot"
       },
       "original": {
-        "ref": "nix-macos",
+        "ref": "run-replay",
         "type": "git",
         "url": "ssh://git@github.com/osu-uwrt/notgroot"
       }
@@ -480,16 +480,16 @@
     "titan_canmore": {
       "flake": false,
       "locked": {
-        "lastModified": 1794871149,
-        "narHash": "sha256-XKxfDi5hQLdZKYg59KNE1sX81n8r7bq1K6zsDoFnsLU=",
-        "ref": "nix-macos",
-        "rev": "1d0e0bb72e14934e1a4c3b95edaf7319f409a73d",
-        "revCount": 24,
+        "lastModified": 1798703604,
+        "narHash": "sha256-JligIkFH8RxSIZey4SShLxB9BpE+T6//x0OSKLaB4M4=",
+        "ref": "master",
+        "rev": "d8e1402c698487196503f32c3f634a6dd952b7fd",
+        "revCount": 26,
         "type": "git",
         "url": "https://github.com/osu-uwrt/titan_canmore"
       },
       "original": {
-        "ref": "nix-macos",
+        "ref": "master",
         "type": "git",
         "url": "https://github.com/osu-uwrt/titan_canmore"
       }
@@ -497,16 +497,16 @@
     "titan_firmware": {
       "flake": false,
       "locked": {
-        "lastModified": 1794871150,
-        "narHash": "sha256-serdEicjVBNgo1DHlHudh5XFEZ97YIZ3XNSECZSev2M=",
-        "ref": "nix-macos",
-        "rev": "a8d4e801765c8c64920c2b068c876712e3dd17d0",
-        "revCount": 792,
+        "lastModified": 1798703645,
+        "narHash": "sha256-wrP++h3oxDVlGyVZwn9kjRR/Yo8hR9dSFuyC/uzEvWw=",
+        "ref": "master",
+        "rev": "3c268fb36e4c4f655f09121604a9c3940b64945c",
+        "revCount": 795,
         "type": "git",
         "url": "https://github.com/osu-uwrt/titan_firmware"
       },
       "original": {
-        "ref": "nix-macos",
+        "ref": "master",
         "type": "git",
         "url": "https://github.com/osu-uwrt/titan_firmware"
       }
@@ -535,6 +535,7 @@
       "original": {
         "owner": "osu-uwrt",
         "repo": "uwrt_nix",
+        "rev": "124b1ba1adf3e1f44055a928784d39345c8faad5",
         "type": "github"
       }
     },

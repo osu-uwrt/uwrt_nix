@@ -112,23 +112,20 @@ You only need the workspaces you work in. `uwrt setup` skips the ones that aren'
 ```sh
 mkdir -p ~/osu-uwrt/development/software/src && cd ~/osu-uwrt
 git clone git@github.com:osu-uwrt/uwrt_nix.git
-cd uwrt_nix && git checkout nix-macos && cd ..
 
-# dev workspace: the repos you work on (riptide_setup's dev_install/riptide.repos lists them).
-# the core ones with the macOS fixes are on nix-macos until those merge
+# dev workspace: the repos you work on (riptide_setup's dev_install/riptide.repos lists them)
 cd development/software/src
-for r in riptide_autonomy riptide_core nereus; do git clone -b nix-macos git@github.com:osu-uwrt/$r.git; done
-git clone -b nix-macos --ref-format=reftable git@github.com:osu-uwrt/riptide_control.git   # see below
-for r in riptide_launch riptide_perception riptide_gui; do git clone git@github.com:osu-uwrt/$r.git; done
+git clone --ref-format=reftable git@github.com:osu-uwrt/riptide_control.git   # see below
+for r in riptide_autonomy riptide_core nereus riptide_launch riptide_perception riptide_gui; do git clone git@github.com:osu-uwrt/$r.git; done
 cd ~/osu-uwrt
 
 # release
 git -c init.defaultRefFormat=reftable clone --recurse-submodules git@github.com:osu-uwrt/riptide_release.git release
 
 # firmware
-git clone -b nix-macos --recurse-submodules git@github.com:osu-uwrt/titan_firmware.git development/titan_firmware
+git clone --recurse-submodules git@github.com:osu-uwrt/titan_firmware.git development/titan_firmware
 
-git clone -b nix-macos git@github.com:osu-uwrt/notgroot.git
+git clone -b run-replay git@github.com:osu-uwrt/notgroot.git
 ```
 
 The dev workspace doesn't need `dependencies/` from riptide.repos: chameleon_tf, nortek_dvl and the ZED
@@ -136,13 +133,14 @@ interfaces come from the flake. Packages the shells can't build on any platform 
 riptide_rviz) are skipped by `nix/skip.nix`, so cloning them does no harm.
 
 **Release on macOS.** riptide_release's `master` points its submodules at commits without the macOS fixes.
-Move these to their `nix-macos` branches:
+Move these to the branches that have them:
 
 ```sh
 cd ~/osu-uwrt/release/src
-for r in riptide_control riptide_core riptide_autonomy nortek_dvl; do git -C $r fetch origin nix-macos && git -C $r checkout nix-macos; done
-git -C apriltag_ros remote add uwrt https://github.com/osu-uwrt/apriltag_ros.git
-git -C apriltag_ros fetch uwrt nix-macos && git -C apriltag_ros checkout -b nix-macos uwrt/nix-macos
+for r in riptide_control riptide_core nortek_dvl; do git -C $r checkout master; done
+git -C riptide_autonomy checkout ros2
+git -C apriltag_ros checkout CompressedImages
+git -C ../nereus checkout main
 touch opbox_software/COLCON_IGNORE   # its Nix fixes aren't on GitHub yet; this goes for Linux too
 ```
 
