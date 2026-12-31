@@ -8,10 +8,10 @@
 
     riptide_setup = { url = "github:osu-uwrt/riptide_setup/matlab-install"; flake = false; };
 
-    # riptide-tools sources. notgroot is private, so ssh
+    # riptide-tools sources
     # test uncommitted edits with --override-input notgroot git+file://$HOME/osu-uwrt/notgroot
     nereus = { url = "git+https://github.com/osu-uwrt/nereus?ref=main"; flake = false; };
-    notgroot = { url = "git+ssh://git@github.com/osu-uwrt/notgroot?ref=run-replay"; flake = false; };
+    notgroot = { url = "git+https://github.com/osu-uwrt/notgroot?ref=run-replay"; flake = false; };
 
     # gl for nix programs on non-nixos linux
     nixgl = { url = "github:nix-community/nixGL"; inputs.nixpkgs.follows = "nixpkgs"; inputs.flake-utils.follows = "nix-ros-overlay/flake-utils"; };

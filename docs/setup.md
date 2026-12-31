@@ -9,8 +9,8 @@ machine. The steps are the same on both systems except where a section says othe
   git has to be 2.45 or newer (`git --version`); see [riptide_control on macOS](#riptide_control-on-macos).
 - **Linux** (x86_64 or aarch64): any distribution with systemd. An apt ROS install can stay; see
   [Linux](#linux).
-- A GitHub SSH key with access to the osu-uwrt organization. notgroot is private, so the flake fetches it over
-  ssh, and some team repos are cloned over ssh.
+- A GitHub SSH key with access to the osu-uwrt organization, for cloning the team repos over ssh. The flake
+  itself only fetches public repos over https.
 
 ## 2. Install Nix
 

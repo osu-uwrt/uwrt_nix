@@ -91,11 +91,11 @@
     "microxrcedds_agent": {
       "flake": false,
       "locked": {
-        "lastModified": 1794871150,
+        "lastModified": 1798703677,
         "narHash": "sha256-Kg+lSuum1n+n7qI69IwlumS4IiSV6HP+/UfRBsUo+oE=",
         "ref": "Happyxrce",
-        "rev": "cc92eb324b228988bd3eaf7aa017e1d1d481f542",
-        "revCount": 717,
+        "rev": "5031925f9ffc630a7556615017831eaa9f7c4814",
+        "revCount": 718,
         "type": "git",
         "url": "https://github.com/osu-uwrt/Micro-XRCE-DDS-Agent"
       },
@@ -108,11 +108,11 @@
     "nereus": {
       "flake": false,
       "locked": {
-        "lastModified": 1794775038,
-        "narHash": "sha256-fcwhWMu5KmemlQnC2oUKt+yAtdYo/qmNTr6cQAZ/jUI=",
+        "lastModified": 1798683634,
+        "narHash": "sha256-mJStU/rYNswZzAu4VYTz+VjCZFUugFBm03XAyXqFMwc=",
         "ref": "main",
-        "rev": "977670b638b5952a86f8e8f34c37def7ef64aa87",
-        "revCount": 296,
+        "rev": "fe2bfa6b32e3724e27c25a97c7f8ada0a29fb2a2",
+        "revCount": 305,
         "type": "git",
         "url": "https://github.com/osu-uwrt/nereus"
       },
@@ -294,18 +294,18 @@
     "notgroot": {
       "flake": false,
       "locked": {
-        "lastModified": 1794775247,
-        "narHash": "sha256-IZsP5kxXE7OWUoMimpfgswpLKAMOBzD8woj2ylbIjxc=",
+        "lastModified": 1798703522,
+        "narHash": "sha256-h4I+uUsVWhmgI7OUUiYj5BYpNklx416J+eyGRv3yLjw=",
         "ref": "run-replay",
-        "rev": "7d3a58598d8c3c311fe99557dbb02b0bed170e94",
-        "revCount": 68,
+        "rev": "2ab51662916547ba87e3b60946f01dba01ad20b5",
+        "revCount": 70,
         "type": "git",
-        "url": "ssh://git@github.com/osu-uwrt/notgroot"
+        "url": "https://github.com/osu-uwrt/notgroot"
       },
       "original": {
         "ref": "run-replay",
         "type": "git",
-        "url": "ssh://git@github.com/osu-uwrt/notgroot"
+        "url": "https://github.com/osu-uwrt/notgroot"
       }
     },
     "riptide-core": {
