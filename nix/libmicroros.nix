@@ -1,6 +1,6 @@
 # upstream uwrt_nix's libmicroros, built with titan_firmware's own colcon.meta instead of upstream's older
 # copy. titan has 25 publishers/subscriptions (at least one board faults with the copy's 15), so the library
-# follows whatever titan's file says. not on uwrt.cachix.org, builds locally once
+# follows whatever titan's file says
 { lib, upstream, titan_firmware }:
 let
   meta = "${titan_firmware}/lib/micro_ros_pico/microros_static_library/library_generation/colcon.meta";

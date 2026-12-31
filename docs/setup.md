@@ -37,7 +37,7 @@ Without these, the first shell compiles for hours instead of downloading.
 |---|---|
 | `ros.cachix.org` | nix-ros-overlay's Linux builds |
 | `ros-darwin.cachix.org` | nix-ros-overlay's macOS builds (ros-base and its dependencies) |
-| `uwrt.cachix.org` | upstream uwrt_nix's firmware tools (Rust, pico-sdk), for the firmware shell |
+| `uwrt.cachix.org` | what the shells add to those: nereus, notgroot, the ROS fixes, the firmware tools (Rust, pico-sdk, libmicroros, the agent). `.github/workflows/cache.yml` builds every push to `master` |
 
 Add them to `/etc/nix/nix.custom.conf` (installer upgrades leave it alone):
 
