@@ -1,0 +1,570 @@
+#!/usr/bin/env bash
+# uwrt: the team's entry point to the uwrt_nix shells. `uwrt help` for the commands.
+# settings: ~/.uwrt/env (KEY=value), or the same names in the environment:
+#   UWRT_NIX (~/osu-uwrt/uwrt_nix), UWRT_DEV_WS (~/osu-uwrt/development/software),
+#   UWRT_RELEASE_WS (~/osu-uwrt/release), UWRT_FW_DIR (~/osu-uwrt/development/titan_firmware),
+#   UWRT_RMW (see uwrt-env), UWRT_FW_DEPLOY_HOST (orin2), UWRT_FW_DEPLOY_USER (ros)
+set -euo pipefail
+
+version=@version@
+share=@share@
+python=@python@
+
+cfg_dir=${UWRT_CONFIG_DIR:-$HOME/.uwrt}
+cfg=$cfg_dir/env
+
+die() { echo "uwrt: $*" >&2; exit 1; }
+
+# setting from the environment, else ~/.uwrt/env, else the default. UWRT_RMW only comes from the
+# file: uwrt-env exports it, so the env has the last loaded value, not the saved one
+setting() {
+  local name=$1 def=$2 v=
+  [ "$name" = UWRT_RMW ] || v=${!1:-}
+  if [ -z "$v" ] && [ -f "$cfg" ]; then
+    v=$(sed -nE "s/^[[:space:]]*(export[[:space:]]+)?$name=[\"']?([^\"']*)[\"']?[[:space:]]*\$/\\2/p" "$cfg" | tail -1)
+  fi
+  v=${v:-$def}
+  echo "${v/#\~/$HOME}"
+}
+
+# save one setting in ~/.uwrt/env, keeping the other lines
+set_setting() {  # set_setting <name> <value>
+  mkdir -p "$cfg_dir"
+  touch "$cfg"
+  local rest; rest=$(grep -vE "^[[:space:]]*(export[[:space:]]+)?$1=" "$cfg" || true)
+  printf '%s\n' ${rest:+"$rest"} "$1=$2" > "$cfg.tmp" && mv "$cfg.tmp" "$cfg"
+}
+
+nix_dir() { setting UWRT_NIX "$HOME/osu-uwrt/uwrt_nix"; }
+
+ws_of() {
+  case $1 in
+    dev) setting UWRT_DEV_WS "$HOME/osu-uwrt/development/software" ;;
+    release) setting UWRT_RELEASE_WS "$HOME/osu-uwrt/release" ;;
+    fw) setting UWRT_FW_DIR "$HOME/osu-uwrt/development/titan_firmware" ;;
+  esac
+}
+
+shell_of() { case $1 in dev) echo riptide-dev ;; release) echo riptide-release ;; fw) echo firmware ;; esac; }
+
+# is the dir there: a colcon workspace, or a titan_firmware checkout for fw
+ws_ok() { if [ "$1" = fw ]; then [ -f "$2/global_defs.cmake" ]; else [ -d "$2/src" ]; fi; }
+
+usage() {
+  cat <<EOF
+uwrt $version
+
+  uwrt dev|release [cmd...]   run cmd (default: \$SHELL in the workspace) in that workspace's env
+  uwrt fw [cmd...]            same for titan_firmware, in the firmware shell
+  uwrt fw deploy <image> [host] [--username U] [-- upload_tool args]
+                              copy a uf2 to host:~/firmware_deploy and flash it with its bin/upload_tool
+                              (uwrt fw deploy -h for more)
+  uwrt build [colcon args]    colcon build from the workspace root, then merge compile_commands.json
+  uwrt rmw [zenoh|fastdds-local|show]
+                              pick the rmw (saved in ~/.uwrt/env; direnv picks it up on the next prompt)
+  uwrt deps update            regenerate uwrt_nix's deps/system-keys.json from the pinned rosdistro
+  uwrt setup [--patch-bashrc [FILE] | --unpatch-bashrc [FILE]] [--dry-run] [--force]
+                              write the workspaces' and titan_firmware's .envrc files (and on linux guard ~/.bashrc)
+  uwrt doctor                 check the machine's nix/direnv setup
+EOF
+}
+
+# ---- dev / release
+
+envrc_text() {  # envrc_text <shell> <uwrt_nix dir>
+  if [ "$1" = firmware ]; then envrc_fw_text "$2"; return; fi
+  cat <<EOF
+# written by \`uwrt setup\`, not tracked. \`uwrt setup --force\` rewrites it
+export UWRT_WS=\$PWD   # before use flake, the shell reads it at eval
+uwrt_nix=$(printf %q "$2")
+# nix-direnv re-evals when a file watched before use flake changes: uwrt_nix and the package.xml
+# files (deps come from those). a new package or COLCON_IGNORE needs \`direnv reload\`
+if _w=\$(git -C "\$uwrt_nix" ls-files --full-name 2>/dev/null); then
+  mapfile -t _w < <(sed "s|^|\$uwrt_nix/|" <<< "\$_w")
+  # a commit changes no tracked file but does change the flake's rev (uwrt's version is in the env): watch git too
+  _g=\$(git -C "\$uwrt_nix" rev-parse --absolute-git-dir) && _w+=("\$_g/HEAD" "\$_g/index" "\$_g/\$(git -C "\$uwrt_nix" symbolic-ref -q HEAD)")
+else
+  mapfile -t _w < <(find "\$uwrt_nix" -type f -not -path '*/.git/*')
+fi
+mapfile -t -O \${#_w[@]} _w < <(find src -name package.xml -not -path '*/build/*' -not -path '*/install/*')
+watch_file "\${_w[@]}"
+unset _w
+# the dev env exports its own SHELL (nix bash) and nix-direnv doesn't restore it. keep the user's
+_shell=\$SHELL
+use flake "\$uwrt_nix#$1" --impure
+if [[ -n \$_shell ]]; then export SHELL=\$_shell; fi; unset _shell
+watch_file "\${UWRT_CONFIG_DIR:-\$HOME/.uwrt}/env" install/local_setup.bash
+eval "\$(uwrt-env)"
+if [[ -f install/local_setup.bash ]]; then source install/local_setup.bash; fi
+# macos: local_setup exports DYLD_LIBRARY_PATH, which would shadow system libs (libyaml, ...) for
+# everything. rpaths and the ros program wrappers already find the libs
+if [[ \$(uname -s) == Darwin ]]; then unset DYLD_LIBRARY_PATH; fi
+EOF
+}
+
+# titan_firmware's: no workspace to scan, so no --impure or package.xml watching
+envrc_fw_text() {  # envrc_fw_text <uwrt_nix dir>
+  cat <<EOF
+# written by \`uwrt setup\`, not tracked. \`uwrt setup --force\` rewrites it
+uwrt_nix=$(printf %q "$1")
+if _w=\$(git -C "\$uwrt_nix" ls-files --full-name 2>/dev/null); then
+  mapfile -t _w < <(sed "s|^|\$uwrt_nix/|" <<< "\$_w")
+  _g=\$(git -C "\$uwrt_nix" rev-parse --absolute-git-dir) && _w+=("\$_g/HEAD" "\$_g/index" "\$_g/\$(git -C "\$uwrt_nix" symbolic-ref -q HEAD)")
+else
+  mapfile -t _w < <(find "\$uwrt_nix" -type f -not -path '*/.git/*')
+fi
+watch_file "\${_w[@]}"
+unset _w
+_shell=\$SHELL
+use flake "\$uwrt_nix#firmware"
+if [[ -n \$_shell ]]; then export SHELL=\$_shell; fi; unset _shell
+# the micro-ros agent is a ros program, it takes the same rmw settings as the workspaces
+watch_file "\${UWRT_CONFIG_DIR:-\$HOME/.uwrt}/env"
+eval "\$(uwrt-env)"
+EOF
+}
+
+enter() {  # enter <dev|release> [cmd...]
+  local which=$1; shift
+  local ws; ws=$(ws_of "$which")
+  if ! ws_ok "$which" "$ws"; then
+    [ "$which" = fw ] && die "no titan_firmware at $ws (set UWRT_FW_DIR in $cfg)"
+    die "no workspace at $ws (set UWRT_${which^^}_WS in $cfg)"
+  fi
+  if [ $# -eq 0 ]; then
+    # interactive: start in the workspace, so a direnv hook in the new shell keeps the env
+    cd "$ws"
+    set -- "${SHELL:-bash}"
+  fi
+  if command -v direnv >/dev/null && [ -f "$ws/.envrc" ]; then
+    exec direnv exec "$ws" "$@"
+  fi
+  # no direnv: same thing by hand
+  echo "uwrt: no direnv or $ws/.envrc (uwrt setup), using nix develop" >&2
+  local nd; nd=$(nix_dir)
+  if [ "$which" = fw ]; then
+    exec nix develop "$nd#firmware" -c bash -c 'eval "$(uwrt-env)"; exec "$@"' uwrt "$@"
+  fi
+  UWRT_WS=$ws exec nix develop --impure "$nd#$(shell_of "$which")" -c bash -c '
+    eval "$(uwrt-env)"
+    if [[ -f "$UWRT_WS/install/local_setup.bash" ]]; then source "$UWRT_WS/install/local_setup.bash"; fi
+    if [[ $(uname -s) == Darwin ]]; then unset DYLD_LIBRARY_PATH; fi
+    exec "$@"' uwrt "$@"
+}
+
+# ---- build
+
+merge_cc() {  # merge_cc <build dir>
+  "$python" -I - "$1" <<'PY'
+import json, sys
+from pathlib import Path
+b = Path(sys.argv[1])
+cmds = []
+for f in sorted(b.glob('*/compile_commands.json')):
+    try:
+        cmds += json.loads(f.read_text())
+    except ValueError as e:
+        print(f'uwrt: skipping {f}: {e}', file=sys.stderr)
+out = b / 'compile_commands.json'
+tmp = out.with_suffix('.json.tmp')
+tmp.write_text(json.dumps(cmds, indent=1) + '\n')
+tmp.replace(out)
+print(f'uwrt: {len(cmds)} entries -> {out}')
+PY
+}
+
+build() {
+  local ws=${UWRT_WS:-}
+  [ -n "$ws" ] || die "not in a uwrt workspace env (cd into one, or uwrt dev|release)"
+  cd "$ws"
+  local rc=0
+  colcon build "$@" || rc=$?
+  # even after a failed build: the roots and the stale hint matter most then
+  if [ -d build ]; then
+    merge_cc "$ws/build" || true
+    env_roots
+  fi
+  return $rc
+}
+
+# the workspace links against the ros env it was configured with, and only the current env has a
+# gc root (nix-direnv's). keep one in build/.uwrt-gcroots for every env a cmake cache uses, so
+# `nix store gc` can't break built packages, and name the packages still on an older env
+env_roots() {
+  local cur f e envs=() stale=()
+  # no `| grep -q` under pipefail: an early exit SIGPIPEs the writer and fails the pipeline
+  cur=$(tr : '\n' <<< "${AMENT_PREFIX_PATH:-}" | grep -E '^/nix/store/[a-z0-9]{32}-ros-env$' || true)
+  cur=${cur%%$'\n'*}
+  [ -n "$cur" ] && envs+=("$cur")
+  for f in build/*/CMakeCache.txt; do
+    [ -f "$f" ] || continue
+    local used; used=$(grep -oE '/nix/store/[a-z0-9]{32}-ros-env' "$f" | sort -u || true)
+    [ -n "$used" ] || continue
+    envs+=($used)
+    if [ -n "$cur" ] && [ -n "$(grep -vxF "$cur" <<< "$used" || true)" ]; then stale+=("$(basename "$(dirname "$f")")"); fi
+  done
+  local d=build/.uwrt-gcroots
+  mkdir -p "$d"
+  # drop roots nothing uses any more, add the missing ones
+  local all; all=$(printf '%s\n' "${envs[@]}" | sort -u)
+  for f in "$d"/*; do
+    [ -L "$f" ] || continue
+    grep -qxF "$(readlink "$f")" <<< "$all" || rm -f "$f"
+  done
+  for e in $all; do
+    [ -e "$d/${e#/nix/store/}" ] && continue
+    [ -e "$e" ] || { echo "uwrt: $e is gone (garbage collected?), rebuild the packages that use it" >&2; continue; }
+    nix-store --add-root "$d/${e#/nix/store/}" --realise "$e" >/dev/null
+  done
+  [ ${#stale[@]} -eq 0 ] && return 0
+  echo "uwrt: ${#stale[@]} package(s) are configured against an older env (kept from gc in $d). to move them over:" >&2
+  echo "  uwrt build --cmake-clean-cache --packages-select ${stale[*]}" >&2
+}
+
+# ---- rmw
+
+rmw() {
+  local want=${1:-show}
+  case $want in
+    show)
+      echo "configured: $(setting UWRT_RMW "$( [ "$(uname -s)" = Darwin ] && echo fastdds-local || echo zenoh )") ($cfg)"
+      echo "this shell: UWRT_RMW=${UWRT_RMW:-} RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-} ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-}" \
+        "FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE:-} ZENOH_SESSION_CONFIG_URI=${ZENOH_SESSION_CONFIG_URI:-}"
+      ;;
+    zenoh|fastdds-local)
+      set_setting UWRT_RMW "$want"
+      echo "uwrt: rmw is $want (in $cfg)"
+      echo "direnv reloads on the next prompt. in a shell without direnv: eval \"\$(uwrt-env)\""
+      ;;
+    *) die "rmw: zenoh, fastdds-local or show" ;;
+  esac
+}
+
+# ---- fw deploy
+
+deploy_usage() {
+  cat <<EOF2
+uwrt fw deploy <image> [host] [--username U] [-- upload_tool args...]
+uwrt fw deploy --set-default-hostname <host> | --set-default-username <user>
+
+copies <image> (a path from here) to <user>@<host>:~/firmware_deploy/, overwriting a file of the same
+name, checks its sha256 there, then runs ~/firmware_deploy/bin/upload_tool <image> [args] on the host.
+args after -- go to upload_tool as is, e.g. -- -w (wait for boot), -- -f (full image) or a device name.
+
+  host          default $(setting UWRT_FW_DEPLOY_HOST orin2), user@host works too
+  --username U  default $(setting UWRT_FW_DEPLOY_USER ros)
+defaults are saved in $cfg (UWRT_FW_DEPLOY_HOST, UWRT_FW_DEPLOY_USER)
+EOF2
+}
+
+fw_deploy() {
+  local image= host= user= up_args=() pos=0 saved=
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --) shift; up_args=("$@"); break ;;
+      -h|--help) deploy_usage; return 0 ;;
+      --username) [ $# -gt 1 ] || die "deploy: --username needs a value"; user=$2; shift ;;
+      --username=*) user=${1#*=} ;;
+      --set-default-hostname|--set-default-username)
+        [ $# -gt 1 ] && [ -n "$2" ] || die "deploy: $1 needs a value"
+        [[ $2 =~ ^[A-Za-z0-9._@:-]+$ ]] || die "deploy: '$2' isn't a host or user name"
+        if [ "$1" = --set-default-hostname ]; then set_setting UWRT_FW_DEPLOY_HOST "$2"; echo "uwrt: default deploy host is $2 (in $cfg)"
+        else set_setting UWRT_FW_DEPLOY_USER "$2"; echo "uwrt: default deploy user is $2 (in $cfg)"; fi
+        saved=1; shift ;;
+      -*) deploy_usage >&2; die "deploy: unknown option $1" ;;
+      *)
+        case $pos in
+          0) image=$1 ;;
+          1) host=$1 ;;
+          *) deploy_usage >&2; die "deploy: unexpected argument $1" ;;
+        esac
+        pos=$((pos + 1)) ;;
+    esac
+    shift
+  done
+  if [ -z "$image" ]; then
+    [ -n "$saved" ] && return 0
+    deploy_usage >&2; exit 1
+  fi
+
+  [ -e "$image" ] || die "deploy: no file $image (from $PWD)"
+  [ -f "$image" ] && [ -r "$image" ] || die "deploy: $image isn't a readable file"
+  [[ $image == *.uf2 ]] || echo "uwrt: warning: $image doesn't end in .uf2, upload_tool may refuse it" >&2
+  local name; name=$(basename "$image")
+  host=${host:-$(setting UWRT_FW_DEPLOY_HOST orin2)}
+  # user@host beats --username, like ssh
+  if [[ $host == *@* ]]; then user=${host%@*}; host=${host##*@}; fi
+  user=${user:-$(setting UWRT_FW_DEPLOY_USER ros)}
+  local target=$user@$host
+
+  # one connection for every step: one password prompt at most
+  local cm; cm=$(mktemp -d /tmp/uwrt-deploy.XXXXXX)
+  local ssh_o=(-o ControlMaster=auto -o "ControlPath=$cm/cm" -o ControlPersist=60)
+  trap "ssh -o 'ControlPath=$cm/cm' -O exit $(printf %q "$target") >/dev/null 2>&1 || true; rm -rf $(printf %q "$cm")" EXIT
+
+  echo "uwrt: checking $target:~/firmware_deploy"
+  local rc=0
+  ssh "${ssh_o[@]}" "$target" 'test -d ~/firmware_deploy || exit 10; test -x ~/firmware_deploy/bin/upload_tool || exit 11' || rc=$?
+  case $rc in
+    0) ;;
+    10) die "deploy: no ~/firmware_deploy folder on $target" ;;
+    11) die "deploy: no executable ~/firmware_deploy/bin/upload_tool on $target" ;;
+    255) die "deploy: couldn't connect to $target" ;;
+    *) die "deploy: checking $target failed ($rc)" ;;
+  esac
+
+  local sum
+  if command -v sha256sum >/dev/null; then sum=$(sha256sum < "$image"); else sum=$(shasum -a 256 < "$image"); fi
+  sum=${sum%% *}
+  local f; f=firmware_deploy/$(printf %q "$name")
+  echo "uwrt: copying $image ($(wc -c < "$image" | tr -d ' ') bytes, sha256 $sum) to $target:~/$f"
+  # through a temp name, so a dropped connection doesn't leave half an image under the real one
+  local rsum
+  rsum=$(ssh "${ssh_o[@]}" "$target" "cat > $f.uwrt-tmp && mv -f $f.uwrt-tmp $f && sha256sum $f" < "$image") \
+    || die "deploy: copying to $target failed"
+  rsum=${rsum%% *}
+  [ "$rsum" = "$sum" ] || die "deploy: sha256 on $target is $rsum, not $sum. not flashing"
+  echo "uwrt: sha256 matches on $target"
+
+  local cmd="cd ~/firmware_deploy && ./bin/upload_tool $(printf %q "$name")"
+  [ ${#up_args[@]} -gt 0 ] && cmd+=" $(printf '%q ' "${up_args[@]}")"
+  local tty=(); [ -t 0 ] && tty=(-t)
+  echo "uwrt: running on $target: ${cmd% }"
+  echo "----------------------------------------------------------------"
+  rc=0
+  ssh "${tty[@]}" "${ssh_o[@]}" "$target" "$cmd" || rc=$?
+  echo "----------------------------------------------------------------"
+  if [ $rc -eq 0 ]; then
+    echo "uwrt: upload_tool exited with 0, $name flashed from $target"
+    return 0
+  fi
+  echo "uwrt: upload_tool exited with $rc$([ $rc -eq 255 ] && echo ' (or the ssh connection dropped)'): flashing failed" >&2
+  echo "uwrt: the image is still at $target:~/$f. retry with: ssh -t $target '${cmd% }'" >&2
+  exit $rc
+}
+
+# ---- setup
+
+setup() {
+  local patch= bashrc=$HOME/.bashrc dry= force=
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --patch-bashrc|--unpatch-bashrc)
+        patch=${1#--}; if [ $# -gt 1 ] && [[ $2 != --* ]]; then bashrc=$2; shift; fi ;;
+      --dry-run) dry=1 ;;
+      --force) force=1 ;;
+      *) die "setup: unknown option $1" ;;
+    esac
+    shift
+  done
+
+  local nd; nd=$(nix_dir)
+  [ -f "$nd/flake.nix" ] || die "no uwrt_nix at $nd (set UWRT_NIX)"
+  local which ws f new ex
+  for which in dev release fw; do
+    ws=$(ws_of "$which")
+    ws_ok "$which" "$ws" || { echo "uwrt: no $which workspace at $ws, skipped"; continue; }
+    f=$ws/.envrc
+    new=$(envrc_text "$(shell_of "$which")" "$nd")
+    if [ -f "$f" ] && [ "$(cat "$f")" = "$new" ]; then
+      echo "uwrt: $f is up to date"
+    elif [ -f "$f" ] && [ -z "$force" ]; then
+      echo "uwrt: $f exists and differs (--force replaces it):"
+      diff -u "$f" <(echo "$new") || true
+      continue
+    elif [ -n "$dry" ]; then
+      echo "uwrt: (dry run) would write $f"
+    else
+      echo "$new" > "$f"
+      echo "uwrt: wrote $f"
+    fi
+    # keep it out of git where the workspace is a repo (release, titan_firmware). never a .gitignore edit
+    if ex=$(git -C "$ws" rev-parse --path-format=absolute --git-path info/exclude 2>/dev/null) \
+      && [ "$(git -C "$ws" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$ws" && pwd -P)" ]; then
+      for p in /.envrc /.direnv/; do
+        grep -qxF "$p" "$ex" 2>/dev/null && continue
+        if [ -n "$dry" ]; then echo "uwrt: (dry run) would add $p to $ex"; else mkdir -p "$(dirname "$ex")"; echo "$p" >> "$ex"; echo "uwrt: added $p to $ex"; fi
+      done
+    fi
+    if [ -z "$dry" ] && command -v direnv >/dev/null; then direnv allow "$ws"; fi
+  done
+
+  if [ -n "$patch" ]; then
+    "$python" -I "$share/patch-bashrc.py" ${dry:+--dry-run} $([ "$patch" = unpatch-bashrc ] && echo --unpatch) "$bashrc"
+  elif [ "$(uname -s)" = Linux ] && [ -f "$HOME/.bashrc" ] \
+    && ! "$python" -I "$share/patch-bashrc.py" --check "$HOME/.bashrc" >/dev/null; then
+    echo "uwrt: ~/.bashrc has ros lines outside the uwrt guard. uwrt setup --patch-bashrc --dry-run shows the change"
+  fi
+
+  # quiet direnv: no loading lines or env diff on cd, the shell says "Activating <name>" itself.
+  # errors still show. never touches an existing file
+  local dt=${XDG_CONFIG_HOME:-$HOME/.config}/direnv/direnv.toml
+  if [ ! -f "$dt" ]; then
+    if [ -n "$dry" ]; then echo "uwrt: (dry run) would write $dt"
+    else mkdir -p "$(dirname "$dt")"; printf '[global]\nhide_env_diff = true\nlog_format = "-"\n' > "$dt"; echo "uwrt: wrote $dt"; fi
+  elif ! direnv_quiet; then
+    echo "uwrt: $dt exists, left alone. for quiet cds add hide_env_diff = true and log_format = \"-\" under [global]"
+  fi
+}
+
+# ---- doctor
+
+doctor() {
+  local fails=0
+  ok() { printf '  ok    %s\n' "$*"; }
+  warn() { printf '  warn  %s\n' "$*"; }
+  bad() { printf '  FAIL  %s\n' "$*"; fails=$((fails + 1)); }
+  vge() { "$python" -I -c 'import sys; v = lambda s: [int(x) for x in s.split(".") if x.isdigit()]; sys.exit(v(sys.argv[1]) < v(sys.argv[2]))' "$1" "$2"; }  # vge <have> <need>
+  local os; os=$(uname -s)
+  local nd; nd=$(nix_dir)
+
+  echo "uwrt $version, uwrt_nix at $nd"
+  if command -v nix >/dev/null; then
+    local feat; feat=$(nix config show experimental-features 2>/dev/null || true)
+    if [[ $feat == *flakes* && $feat == *nix-command* ]]; then ok "nix $(nix --version | awk '{print $NF}'), flakes on"
+    else bad "nix: enable flakes (experimental-features = nix-command flakes in /etc/nix/nix.conf)"; fi
+    local subs; subs=$(nix config show substituters 2>/dev/null; nix config show trusted-substituters 2>/dev/null)
+    if [ "$os" = Darwin ]; then
+      [[ $subs == *ros-darwin.cachix.org* ]] && ok "ros-darwin.cachix.org is a substituter" \
+        || bad "add ros-darwin.cachix.org to substituters + trusted-substituters (/etc/nix/nix.custom.conf)"
+    else
+      [[ $subs == *ros.cachix.org* ]] && ok "ros.cachix.org is a substituter" || bad "add ros.cachix.org to substituters (/etc/nix/nix.conf)"
+    fi
+    # only the firmware shell needs it
+    [[ $subs == *uwrt.cachix.org* ]] && ok "uwrt.cachix.org is a substituter" \
+      || warn "uwrt.cachix.org isn't a substituter, so the firmware shell builds rust and pico-sdk from source (docs/setup.md)"
+  else
+    bad "nix not found"
+  fi
+
+  if command -v direnv >/dev/null; then
+    local dv; dv=$(direnv version)
+    vge "$dv" 2.30 && ok "direnv $dv" || bad "direnv $dv is too old (need 2.30+)"
+    local rc f hooked=; rc=(~/.zshrc ~/.zshenv ~/.zprofile /etc/zshrc /etc/zshenv)
+    [[ ${SHELL:-} == *bash ]] && rc=(~/.bashrc ~/.bash_profile ~/.profile /etc/bashrc /etc/bash.bashrc)
+    for f in "${rc[@]}"; do grep -qs 'direnv hook' "$f" && { hooked=$f; break; }; done
+    [ -n "$hooked" ] && ok "direnv hook in $hooked" || bad "no direnv hook in ${rc[0]} (eval \"\$(direnv hook ${SHELL##*/})\")"
+    local ndv; ndv=$(direnv_nix_version)
+    if [ -z "$ndv" ]; then bad "nix-direnv isn't loaded by direnv (source its direnvrc from ~/.config/direnv/direnvrc)"
+    elif vge "$ndv" 3.0.0; then ok "nix-direnv $ndv"
+    else bad "nix-direnv $ndv is too old (need 3+)"; fi
+    direnv_quiet && ok "direnv is quiet (direnv.toml)" || warn "direnv prints its env diff on every cd (uwrt setup writes a quiet direnv.toml)"
+  else
+    bad "direnv not found (nix profile add nixpkgs#direnv nixpkgs#nix-direnv)"
+  fi
+
+  local mf; mf=$(ulimit -n)
+  if [ "$os" = Darwin ]; then
+    local lm; lm=$(launchctl limit maxfiles 2>/dev/null | awk '{print $2}')
+    [ "${lm:-0}" = unlimited ] || [ "${lm:-0}" -ge 65536 ] && ok "maxfiles $lm (this shell: $mf)" \
+      || bad "maxfiles ${lm:-?} is low, colcon/nix need 65536: sudo cp $share/limit.maxfiles.plist /Library/LaunchDaemons/ && sudo launchctl load -w /Library/LaunchDaemons/limit.maxfiles.plist"
+  else
+    [ "$mf" = unlimited ] || [ "$mf" -ge 4096 ] && ok "open files $mf" || warn "open files limit is $mf"
+  fi
+
+  # reftable needs git 2.45. macs convert riptide_control to it (github has both MPC and mpc,
+  # which collide on a case-insensitive disk); plain clones elsewhere don't need it
+  local gv rt; gv=$(git --version | awk '{print $3}')
+  rt=$(reftable_repos)
+  if vge "$gv" 2.45; then ok "git $gv"
+  elif [ -n "$rt" ]; then bad "git $gv can't read the $(wc -l <<< "$rt" | tr -d ' ') reftable repos in the workspaces (e.g. ${rt%%$'\n'*}), need 2.45+ ($(command -v git))"
+  elif [ "$os" = Darwin ]; then warn "git $gv: riptide_control's MPC/mpc branches collide on macos, reftable (git 2.45+) avoids it"
+  else ok "git $gv (no reftable repos in the workspaces)"; fi
+
+  local rv; rv=$(rsync --version 2>/dev/null || true)
+  if [[ ${rv%%$'\n'*} == 'rsync  version '* ]]; then ok "GNU rsync $(awk 'NR == 1 {print $3}' <<< "$rv") ($(command -v rsync))"
+  else bad "rsync is $(command -v rsync || echo missing), not GNU rsync (colcon deploy needs it; nix profile add nixpkgs#rsync)"; fi
+
+  if [ "$os" = Linux ]; then
+    if [ ! -f "$HOME/.bashrc" ] || "$python" -I "$share/patch-bashrc.py" --check "$HOME/.bashrc" >/dev/null; then ok "no ros in ~/.bashrc outside the uwrt guard"
+    else bad "~/.bashrc has ros lines outside the uwrt guard (uwrt setup --patch-bashrc --dry-run)"; fi
+  fi
+
+  if [ -d "$nd/.git" ]; then
+    # the version carries the uwrt_nix commit it was built from
+    local head; head=$(git -C "$nd" rev-parse --short=7 HEAD 2>/dev/null || true)
+    if [[ $version == *+"$head"* ]]; then ok "uwrt matches uwrt_nix $head"
+    else warn "this uwrt ($version) isn't from uwrt_nix $head (nix profile upgrade uwrt)"; fi
+    local un; un=$(git -C "$nd" ls-files --others --exclude-standard)
+    [ -z "$un" ] && ok "no untracked files in uwrt_nix" \
+      || bad "untracked files in uwrt_nix are invisible to the flake, git add them: $(echo $un)"
+    local lm age
+    lm=$("$python" -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["nodes"]["nix-ros-overlay"]["locked"]["lastModified"])' "$nd/flake.lock" 2>/dev/null || echo 0)
+    age=$(( ($(date +%s) - lm) / 86400 ))
+    [ "$age" -le 90 ] && ok "nix-ros-overlay pin is $age days old" \
+      || warn "nix-ros-overlay pin is $age days old (bump: nix flake update nix-ros-overlay; caches drop old builds)"
+  else
+    bad "no uwrt_nix checkout at $nd"
+  fi
+
+  local which ws
+  for which in dev release fw; do
+    ws=$(ws_of "$which")
+    ws_ok "$which" "$ws" || { warn "no $which workspace at $ws"; continue; }
+    [ -f "$ws/.envrc" ] && ok "$ws/.envrc" || bad "no $ws/.envrc (uwrt setup)"
+  done
+  if [ -n "${UWRT_NIX_SHELL:-}" ]; then
+    echo "  note  in $UWRT_NIX_SHELL, deps from ${UWRT_WS:-?}/src${UWRT_SKIPPED:+, skipping $UWRT_SKIPPED}"
+  fi
+  [ "$os" = Darwin ] && echo "  note  a fresh mac's first load builds ~100 core ros packages locally (about 8 minutes)"
+
+  [ "$fails" -eq 0 ] && echo "all good" || { echo "$fails problem(s)"; return 1; }
+}
+
+# git dirs in the workspaces that use reftable refs
+reftable_repos() {
+  local which ws f
+  for which in dev release; do
+    ws=$(ws_of "$which")
+    [ -d "$ws" ] || continue
+    for f in $(find "$ws/.git" "$ws"/src/*/.git -name objects -prune -o -name config -type f -print 2>/dev/null); do
+      if grep -qiE '^[[:space:]]*refstorage[[:space:]]*=[[:space:]]*reftable' "$f"; then dirname "$f"; fi
+    done
+  done
+}
+
+direnv_quiet() {  # direnv.toml hides the env diff and status lines
+  local dt=${XDG_CONFIG_HOME:-$HOME/.config}/direnv/direnv.toml
+  grep -qE '^[[:space:]]*hide_env_diff[[:space:]]*=[[:space:]]*true' "$dt" 2>/dev/null \
+    && grep -qE '^[[:space:]]*log_format[[:space:]]*=[[:space:]]*"-"' "$dt"
+}
+
+direnv_nix_version() {
+  # the nix-direnv that direnvrc (or direnv/lib) loads, or nothing
+  local d=${XDG_CONFIG_HOME:-$HOME/.config}/direnv f src
+  for f in "$d/direnvrc" "$d"/lib/*.sh; do
+    [ -f "$f" ] || continue
+    src=$(sed -nE 's/^[[:space:]]*(source|\.)[[:space:]]+"?([^"]*nix-direnv[^"]*)"?.*/\2/p' "$f")
+    src=${src%%$'\n'*}
+    src=${src//\$HOME/$HOME}
+    src=${src//\$\{HOME\}/$HOME}
+    [ -n "$src" ] && f=$src
+    [ -f "$f" ] && grep -q '^NIX_DIRENV_VERSION=' "$f" || continue
+    local v; v=$(sed -nE 's/^NIX_DIRENV_VERSION=([0-9.]+).*/\1/p' "$f")
+    echo "${v%%$'\n'*}"
+    return 0
+  done
+}
+
+# ----
+
+cmd=${1:-help}
+[ $# -gt 0 ] && shift
+case $cmd in
+  fw)
+    # deploy only needs ssh, not the firmware shell
+    if [ "${1:-}" = deploy ]; then shift; fw_deploy "$@"; else enter fw "$@"; fi ;;
+  dev|release) enter "$cmd" "$@" ;;
+  build) build "$@" ;;
+  rmw) rmw "$@" ;;
+  deps)
+    [ "${1:-}" = update ] || die "deps: only 'update'"
+    cd "$(nix_dir)"
+    nix run .#deps-update
+    ;;
+  setup) setup "$@" ;;
+  doctor) doctor ;;
+  help|-h|--help) usage ;;
+  --version) echo "uwrt $version" ;;
+  *) usage >&2; exit 1 ;;
+esac
